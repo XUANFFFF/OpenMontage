@@ -7,6 +7,24 @@ Warning: This is a free experimental online workflow, not an official
 production SLA-backed API. For formal publishing, prefer manual voiceover,
 Doubao, Google TTS, Azure TTS, ElevenLabs, or OpenAI TTS depending on
 budget and usage rights.
+
+Smoke test (pip install edge-tts first):
+    from tools.tool_registry import registry
+    registry.discover()
+    assert any(t.name == "edge_tts" for t in registry.get_by_capability("tts"))
+
+    from tools.audio.edge_tts import EdgeTTS
+    r = EdgeTTS().execute({"text": "测试", "output_path": "/tmp/t.mp3"})
+    assert r.success and r.data["output"].endswith(".mp3")
+
+    r2 = EdgeTTS().execute({"text": "测试", "output_path": "/tmp/t2.mp3",
+                            "subtitle_path": "/tmp/t2.srt"})
+    assert r2.success and "/tmp/t2.srt" in r2.artifacts
+
+    # Verify other TTS providers are undisturbed
+    for name in ("doubao_tts", "google_tts", "openai_tts", "elevenlabs_tts", "piper_tts"):
+        t = registry._tools.get(name)
+        assert t is not None, f"{name} missing after edge_tts registration"
 """
 
 from __future__ import annotations
@@ -42,7 +60,7 @@ class EdgeTTS(BaseTool):
     determinism = Determinism.DETERMINISTIC
     runtime = ToolRuntime.API
 
-    dependencies = ["python:edge-tts"]
+    dependencies = ["python:edge_tts"]
     install_instructions = (
         "Install edge-tts:\n"
         "  pip install edge-tts\n"
@@ -210,12 +228,16 @@ class EdgeTTS(BaseTool):
                     sub_maker.feed(chunk)
             output_path.write_bytes(audio_data)
             srt_content = sub_maker.get_srt()
+            artifacts = [str(output_path)]
+            resolved_subtitle = None
             if srt_content:
                 sub_path.write_text(srt_content, encoding="utf-8")
-            artifacts = [str(output_path), str(sub_path)]
+                artifacts.append(str(sub_path))
+                resolved_subtitle = str(sub_path)
         else:
             await communicate.save(str(output_path))
             artifacts = [str(output_path)]
+            resolved_subtitle = None
 
         return ToolResult(
             success=True,
@@ -227,7 +249,7 @@ class EdgeTTS(BaseTool):
                 "pitch": pitch,
                 "text_length": len(text),
                 "output": str(output_path),
-                "subtitle_path": str(subtitle_path) if subtitle_path else None,
+                "subtitle_path": resolved_subtitle,
             },
             artifacts=artifacts,
         )
